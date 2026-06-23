@@ -1,0 +1,18 @@
+{
+  "compilerOptions": {
+    // File Layout
+    "rootDir": "./src",
+    "outDir": "./dist",
+
+    // Environment Settings
+    "module": "nodenext",
+    "target": "esnext",
+    "types": ["node"],
+    // For nodejs:
+    "lib": ["esnext"],
+
+    // Recommended Options
+    "strict": true,
+    "moduleResolution": "NodeNext"
+  }
+}

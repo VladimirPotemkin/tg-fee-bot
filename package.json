@@ -1,0 +1,31 @@
+{
+  "name": "tg-fee-bot",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev": "nodemon --exec ts-node src/bot.ts",
+    "build": "tsc",
+    "start": "node dist/bot.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^26.0.0",
+    "@types/sql.js": "^1.4.11",
+    "nodemon": "^3.1.14",
+    "ts-node": "^10.9.2",
+    "typescript": "^6.0.3"
+  },
+  "dependencies": {
+    "@grammyjs/conversations": "^2.1.1",
+    "dotenv": "^17.4.2",
+    "grammy": "^1.44.0",
+    "node-cron": "^4.5.0",
+    "sql.js": "^1.14.1"
+  }
+}
