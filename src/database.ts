@@ -1,11 +1,11 @@
-import initSqlJs, { Database } from "sql.js";
-import fs from "node:fs";
-import path from "node:path";
-import { config } from "./config";
+import initSqlJs, { Database } from 'sql.js';
+import fs from 'fs';
+import path from 'path';
+import { config } from './config';
 
 let db: Database;
 
-// Сохранение базы в файл
+// Сохранение базы на диск
 function saveDatabase(): void {
   const data = db.export();
   const buffer = Buffer.from(data);
@@ -16,7 +16,7 @@ function saveDatabase(): void {
   fs.writeFileSync(config.DATABASE_PATH, buffer);
 }
 
-// Инициализация: загрузка/создание базы и таблиц
+// Инициализация базы
 export async function initDatabase(): Promise<void> {
   const SQL = await initSqlJs();
 
@@ -62,28 +62,18 @@ export async function initDatabase(): Promise<void> {
   `);
 
   saveDatabase();
-  console.log("📦 База данных инициализирована");
+  console.log('📦 База данных инициализирована');
 }
 
-// ─── Функции-обёртки ──────────────────────────
-export function addUser(
-  userId: number,
-  username: string,
-  firstName: string,
-): void {
-  db.run(
-    "INSERT OR IGNORE INTO users (user_id, username, first_name) VALUES (?, ?, ?)",
-    [userId, username, firstName],
-  );
+// ─── Пользователи ──────────────────────────────
+export function addUser(userId: number, username: string, firstName: string): void {
+  db.run('INSERT OR IGNORE INTO users (user_id, username, first_name) VALUES (?, ?, ?)',
+    [userId, username, firstName]);
   saveDatabase();
 }
 
-export function getAllUsers(): Array<{
-  user_id: number;
-  username: string;
-  first_name: string;
-}> {
-  const stmt = db.prepare("SELECT user_id, username, first_name FROM users");
+export function getAllUsers(): Array<{ user_id: number; username: string; first_name: string }> {
+  const stmt = db.prepare('SELECT user_id, username, first_name FROM users');
   const rows: any[] = [];
   while (stmt.step()) {
     rows.push(stmt.getAsObject());
@@ -92,17 +82,11 @@ export function getAllUsers(): Array<{
   return rows;
 }
 
-export function addContribution(
-  userId: number,
-  period: string,
-  amount: number,
-  dueDate: string,
-): number {
-  db.run(
-    "INSERT INTO contributions (user_id, period, amount, due_date) VALUES (?, ?, ?, ?)",
-    [userId, period, amount, dueDate],
-  );
-  const result = db.exec("SELECT last_insert_rowid() as id");
+// ─── Взносы ────────────────────────────────────
+export function addContribution(userId: number, period: string, amount: number, dueDate: string): number {
+  db.run('INSERT INTO contributions (user_id, period, amount, due_date) VALUES (?, ?, ?, ?)',
+    [userId, period, amount, dueDate]);
+  const result = db.exec('SELECT last_insert_rowid() as id');
   const id = result[0].values[0][0] as number;
   saveDatabase();
   return id;
@@ -124,44 +108,8 @@ export function getDebtors(currentDate: string): Array<any> {
   return rows;
 }
 
-export function updateContributionStatus(
-  contributionId: number,
-  status: string,
-): void {
-  db.run("UPDATE contributions SET status = ? WHERE id = ?", [
-    status,
-    contributionId,
-  ]);
-  saveDatabase();
-}
-
-export function addReceipt(contributionId: number, fileId: string): number {
-  db.run("INSERT INTO receipts (contribution_id, file_id) VALUES (?, ?)", [
-    contributionId,
-    fileId,
-  ]);
-  const result = db.exec("SELECT last_insert_rowid() as id");
-  const id = result[0].values[0][0] as number;
-  saveDatabase();
-  return id;
-}
-
-export function updateReceiptResponse(
-  receiptId: number,
-  response: string,
-): void {
-  db.run("UPDATE receipts SET admin_response = ? WHERE id = ?", [
-    response,
-    receiptId,
-  ]);
-  saveDatabase();
-}
-
-// Получить все взносы пользователя (для /user_status)
 export function getContributionsByUser(userId: number): Array<any> {
-  const stmt = db.prepare(
-    "SELECT id, period, amount, status, due_date, reminder_count FROM contributions WHERE user_id = ?",
-  );
+  const stmt = db.prepare('SELECT id, period, amount, status, due_date, reminder_count FROM contributions WHERE user_id = ?');
   stmt.bind([userId]);
   const rows: any[] = [];
   while (stmt.step()) {
@@ -169,4 +117,51 @@ export function getContributionsByUser(userId: number): Array<any> {
   }
   stmt.free();
   return rows;
+}
+
+export function updateContributionStatus(contributionId: number, status: string): void {
+  db.run('UPDATE contributions SET status = ? WHERE id = ?', [status, contributionId]);
+  saveDatabase();
+}
+
+export function incrementReminderCount(contributionId: number): void {
+  db.run('UPDATE contributions SET reminder_count = reminder_count + 1 WHERE id = ?', [contributionId]);
+  saveDatabase();
+}
+
+export function getContributionById(id: number): any | undefined {
+  const stmt = db.prepare('SELECT * FROM contributions WHERE id = ?');
+  stmt.bind([id]);
+  let row;
+  if (stmt.step()) {
+    row = stmt.getAsObject();
+  }
+  stmt.free();
+  return row;
+}
+
+// ─── Квитанции ─────────────────────────────────
+export function addReceipt(contributionId: number, fileId: string): number {
+  db.run('INSERT INTO receipts (contribution_id, file_id) VALUES (?, ?)', [contributionId, fileId]);
+  const result = db.exec('SELECT last_insert_rowid() as id');
+  const id = result[0].values[0][0] as number;
+  saveDatabase();
+  return id;
+}
+
+export function updateReceiptResponse(receiptId: number, response: string): void {
+  db.run('UPDATE receipts SET admin_response = ? WHERE id = ?', [response, receiptId]);
+  saveDatabase();
+}
+
+// Получить contribution_id по receipt_id
+export function getContributionIdByReceiptId(receiptId: number): number | undefined {
+  const stmt = db.prepare('SELECT contribution_id FROM receipts WHERE id = ?');
+  stmt.bind([receiptId]);
+  let result: number | undefined;
+  if (stmt.step()) {
+    result = stmt.getAsObject().contribution_id as number;
+  }
+  stmt.free();
+  return result;
 }
