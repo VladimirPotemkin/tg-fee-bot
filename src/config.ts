@@ -23,4 +23,10 @@ export const config = {
     .map((id) => Number.parseInt(id.trim()))
     .filter((id) => !Number.isNaN(id)),
   DATABASE_PATH: process.env.DATABASE_PATH || "./data/bot.db",
+  // Группа, в которую постятся напоминания должникам (id со знаком минус)
+  GROUP_CHAT_ID: Number.parseInt(requireEnv("GROUP_CHAT_ID")),
+  // Сколько напоминаний слать до эскалации админу
+  MAX_REMINDERS: Number.parseInt(process.env.MAX_REMINDERS || "3"),
+  // За сколько дней до дедлайна начинать напоминать
+  REMIND_BEFORE_DAYS: Number.parseInt(process.env.REMIND_BEFORE_DAYS || "3"),
 };

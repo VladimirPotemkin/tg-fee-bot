@@ -1,6 +1,7 @@
 import { MyContext } from '../types';
 import {
   getContributionIdByReceiptId,
+  getReceiptResponse,
   updateReceiptResponse,
   updateContributionStatus,
   getContributionById,
@@ -16,6 +17,12 @@ export async function handleConfirm(ctx: MyContext) {
   const receiptId = parseInt(ctx.match![1]);
   const contributionId = getContributionIdByReceiptId(receiptId);
   if (!contributionId) return ctx.answerCallbackQuery('❌ Квитанция не найдена.');
+
+  // Идемпотентность: не обрабатываем уже закрытую квитанцию повторно
+  // (важно при нескольких админах — у каждого своя копия кнопок).
+  if (getReceiptResponse(receiptId) !== 'pending') {
+    return ctx.answerCallbackQuery('Эта квитанция уже обработана.');
+  }
 
   updateReceiptResponse(receiptId, 'confirmed');
   updateContributionStatus(contributionId, 'paid');
@@ -47,8 +54,14 @@ export async function handleReject(ctx: MyContext) {
   const contributionId = getContributionIdByReceiptId(receiptId);
   if (!contributionId) return ctx.answerCallbackQuery('❌ Квитанция не найдена.');
 
+  if (getReceiptResponse(receiptId) !== 'pending') {
+    return ctx.answerCallbackQuery('Эта квитанция уже обработана.');
+  }
+
   updateReceiptResponse(receiptId, 'rejected');
-  updateContributionStatus(contributionId, 'rejected'); // или 'pending'
+  // Возвращаем взнос в 'pending': напоминания возобновятся и юзер сможет
+  // переотправить чек по той же deep-link кнопке.
+  updateContributionStatus(contributionId, 'pending');
 
   const contribution = getContributionById(contributionId);
   if (contribution) {

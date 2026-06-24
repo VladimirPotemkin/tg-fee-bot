@@ -1,6 +1,9 @@
 import { MyContext } from '../types';
-import { addReceipt } from '../database';
+import { addReceipt, updateContributionStatus, getContributionById } from '../database';
 import { config } from '../config';
+
+// Сколько ждём скриншот, прежде чем закрыть диалог.
+const SCREENSHOT_TIMEOUT_MS = 10 * 60 * 1000;
 
 export async function waitForScreenshot(
   conversation: any,
@@ -16,10 +19,10 @@ export async function waitForScreenshot(
 
   await ctx.reply('📸 Пожалуйста, отправьте скриншот перевода (фото или файл).');
 
-  // Ждём фото или документ
   let response;
   try {
     response = await conversation.waitFor([':photo', ':document'], {
+      maxMilliseconds: SCREENSHOT_TIMEOUT_MS,
       otherwise: (innerCtx: MyContext) => {
         innerCtx.reply('❌ Пожалуйста, отправьте именно изображение или файл.');
       },
@@ -42,10 +45,21 @@ export async function waitForScreenshot(
     return;
   }
 
+  // Защита от дублей: если параллельный диалог уже отправил чек,
+  // взнос уже не в статусе 'pending' — не создаём вторую квитанцию.
+  const current = getContributionById(contributionId);
+  if (!current || current.status !== 'pending') {
+    await ctx.reply(' По этому взносу чек уже отправлен или он закрыт.');
+    return;
+  }
+
   // Сохраняем квитанцию
   let receiptId: number;
   try {
     receiptId = addReceipt(contributionId, fileId);
+    // Переводим взнос в статус проверки, чтобы напоминания не уходили,
+    // пока админ рассматривает чек.
+    updateContributionStatus(contributionId, 'review');
     console.log('Квитанция сохранена, receiptId:', receiptId);
   } catch (e) {
     console.error('Ошибка сохранения квитанции:', e);

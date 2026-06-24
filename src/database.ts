@@ -45,8 +45,28 @@ export async function initDatabase(): Promise<void> {
       status TEXT DEFAULT 'pending',
       due_date TEXT NOT NULL,
       reminder_count INTEGER DEFAULT 0,
+      recurring_id INTEGER,
       created_at TEXT DEFAULT (datetime('now')),
       FOREIGN KEY (user_id) REFERENCES users(user_id)
+    );
+  `);
+
+  // Миграция для баз, созданных до появления recurring_id.
+  try {
+    db.run('ALTER TABLE contributions ADD COLUMN recurring_id INTEGER');
+  } catch {
+    // колонка уже существует — игнорируем
+  }
+
+  // Шаблоны регулярных (ежемесячных) взносов.
+  db.run(`
+    CREATE TABLE IF NOT EXISTS recurring_fees (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      amount REAL NOT NULL,
+      due_day INTEGER NOT NULL,
+      active INTEGER DEFAULT 1,
+      created_at TEXT DEFAULT (datetime('now'))
     );
   `);
 
@@ -66,8 +86,14 @@ export async function initDatabase(): Promise<void> {
 }
 
 // ─── Пользователи ──────────────────────────────
+// Upsert: создаём пользователя или обновляем username/first_name,
+// но не затираем уже сохранённые значения пустыми (напр. при /add_user).
 export function addUser(userId: number, username: string, firstName: string): void {
-  db.run('INSERT OR IGNORE INTO users (user_id, username, first_name) VALUES (?, ?, ?)',
+  db.run(
+    `INSERT INTO users (user_id, username, first_name) VALUES (?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       username = CASE WHEN excluded.username != '' THEN excluded.username ELSE users.username END,
+       first_name = CASE WHEN excluded.first_name != '' THEN excluded.first_name ELSE users.first_name END`,
     [userId, username, firstName]);
   saveDatabase();
 }
@@ -83,23 +109,42 @@ export function getAllUsers(): Array<{ user_id: number; username: string; first_
 }
 
 // ─── Взносы ────────────────────────────────────
-export function addContribution(userId: number, period: string, amount: number, dueDate: string): number {
-  db.run('INSERT INTO contributions (user_id, period, amount, due_date) VALUES (?, ?, ?, ?)',
-    [userId, period, amount, dueDate]);
+export function addContribution(
+  userId: number,
+  period: string,
+  amount: number,
+  dueDate: string,
+  recurringId: number | null = null
+): number {
+  db.run('INSERT INTO contributions (user_id, period, amount, due_date, recurring_id) VALUES (?, ?, ?, ?, ?)',
+    [userId, period, amount, dueDate, recurringId]);
   const result = db.exec('SELECT last_insert_rowid() as id');
   const id = result[0].values[0][0] as number;
   saveDatabase();
   return id;
 }
 
-export function getDebtors(currentDate: string): Array<any> {
+// Существует ли уже взнос по шаблону за период для пользователя (дедуп генерации).
+export function contributionExistsForRecurring(recurringId: number, period: string, userId: number): boolean {
+  const stmt = db.prepare(
+    'SELECT 1 FROM contributions WHERE recurring_id = ? AND period = ? AND user_id = ? LIMIT 1');
+  stmt.bind([recurringId, period, userId]);
+  const exists = stmt.step();
+  stmt.free();
+  return exists;
+}
+
+// Невыплаченные взносы со сроком не позже cutoffDate.
+// Для напоминаний передаём (сегодня + N дней) — попадают и будущие, и просроченные.
+// Для /debtors передаём сегодня — попадают со сроком сегодня и раньше.
+export function getDebtors(cutoffDate: string): Array<any> {
   const stmt = db.prepare(`
-    SELECT c.id, c.user_id, c.period, c.amount, c.due_date, c.reminder_count, u.username
+    SELECT c.id, c.user_id, c.period, c.amount, c.due_date, c.reminder_count, u.username, u.first_name
     FROM contributions c
     JOIN users u ON c.user_id = u.user_id
-    WHERE c.status = 'pending' AND c.due_date < ?
+    WHERE c.status = 'pending' AND c.due_date <= ?
   `);
-  stmt.bind([currentDate]);
+  stmt.bind([cutoffDate]);
   const rows: any[] = [];
   while (stmt.step()) {
     rows.push(stmt.getAsObject());
@@ -129,6 +174,13 @@ export function incrementReminderCount(contributionId: number): void {
   saveDatabase();
 }
 
+// Удаление взноса вместе с его квитанциями.
+export function deleteContribution(id: number): void {
+  db.run('DELETE FROM receipts WHERE contribution_id = ?', [id]);
+  db.run('DELETE FROM contributions WHERE id = ?', [id]);
+  saveDatabase();
+}
+
 export function getContributionById(id: number): any | undefined {
   const stmt = db.prepare('SELECT * FROM contributions WHERE id = ?');
   stmt.bind([id]);
@@ -151,6 +203,50 @@ export function addReceipt(contributionId: number, fileId: string): number {
 
 export function updateReceiptResponse(receiptId: number, response: string): void {
   db.run('UPDATE receipts SET admin_response = ? WHERE id = ?', [response, receiptId]);
+  saveDatabase();
+}
+
+// Текущий ответ админа по квитанции ('pending' | 'confirmed' | 'rejected')
+export function getReceiptResponse(receiptId: number): string | undefined {
+  const stmt = db.prepare('SELECT admin_response FROM receipts WHERE id = ?');
+  stmt.bind([receiptId]);
+  let result: string | undefined;
+  if (stmt.step()) {
+    result = stmt.getAsObject().admin_response as string;
+  }
+  stmt.free();
+  return result;
+}
+
+// ─── Шаблоны регулярных взносов ────────────────
+export interface RecurringFee {
+  id: number;
+  title: string;
+  amount: number;
+  due_day: number;
+}
+
+export function addRecurringFee(title: string, amount: number, dueDay: number): number {
+  db.run('INSERT INTO recurring_fees (title, amount, due_day) VALUES (?, ?, ?)', [title, amount, dueDay]);
+  const result = db.exec('SELECT last_insert_rowid() as id');
+  const id = result[0].values[0][0] as number;
+  saveDatabase();
+  return id;
+}
+
+export function getActiveRecurringFees(): RecurringFee[] {
+  const stmt = db.prepare('SELECT id, title, amount, due_day FROM recurring_fees WHERE active = 1');
+  const rows: any[] = [];
+  while (stmt.step()) {
+    rows.push(stmt.getAsObject());
+  }
+  stmt.free();
+  return rows as RecurringFee[];
+}
+
+// Удаление (деактивация) шаблона. Уже созданные взносы не трогаем.
+export function deleteRecurringFee(id: number): void {
+  db.run('UPDATE recurring_fees SET active = 0 WHERE id = ?', [id]);
   saveDatabase();
 }
 
